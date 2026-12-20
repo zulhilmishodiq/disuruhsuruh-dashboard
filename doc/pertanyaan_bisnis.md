@@ -1,51 +1,42 @@
-# Data Dictionary & Aturan Data — DisuruhSuruh
+# Pertanyaan Bisnis, Definisi KPI, & Pemetaan Analitik — DisuruhSuruh
 
-## 1. Struktur & Grain Dataset
-
-- **Grain Data:** **1 baris = 1 catatan penugasan petugas** pada sebuah order. Satu `ID Order` dapat muncul lebih dari 1 baris apabila dikerjakan oleh beberapa petugas secara bersamaan.
-- **Periode Cakupan Awal:** Oktober 2026 (`516` baris bersih) dan November 2026 (`557` baris bersih) dengan total `1.073` baris transaksi valid.
-- **Skalabilitas Multi-Bulan:** Sistem mendukung penambahan file bulan berikutnya secara dinamis menggunakan kombinasi `period_key` + `order_id`.
+Dokumen ini menjadi acuan pemetaan antara kebutuhan pemilik UMKM (**DisuruhSuruh**), metrik KPI yang dihitung oleh modul Data Science, dan visualisasi yang ditampilkan pada halaman **Dashboard Analisis** maupun **Interactive Analisis**.
 
 ---
 
-## 2. Tabel Definisi Kolom Standar (`df_final`)
+## 1. Daftar Pertanyaan Bisnis Utama
 
-| Nama Kolom           | Kolom Sumber (Okt / Nov)    | Tipe Data        | Nullable | Definisi & Aturan Pengolahan                                                                                  |
-| :------------------- | :-------------------------- | :--------------- | :------- | :------------------------------------------------------------------------------------------------------------ |
-| `order_date`         | `Tanggal`                   | `datetime64[ns]` | Ya       | Tanggal transaksi (`YYYY-MM-DD`). Anomali tahun `2025` pada Oktober dikoreksi menjadi `2026`.                 |
-| `customer_id`        | `Cust` / `ID Cust`          | `string`         | Ya       | Kode unik pelanggan (dinormalisasi huruf kapital, misal `DSS076`). Nilai kosong dibiarkan `NaN`.              |
-| `order_id`           | `ID Order`                  | `string`         | Ya       | Kode identifikasi order per bulan (misal `dss001`). Di-reset setiap awal bulan.                               |
-| `staff_name`         | `Petugas`                   | `string`         | Ya       | Nama petugas pelaksana yang telah dibersihkan spasi dan distandardisasi penulisannya.                         |
-| `cash`               | `Cash`                      | `float64`        | Ya       | Nominal uang tunai/pembayaran transaksi per baris penugasan petugas (dalam Rupiah).                           |
-| `admin_fee`          | `Potongan Admin`            | `float64`        | Ya       | Nominal potongan komisi untuk admin per baris penugasan. Nilai `0` adalah valid (admin internal).             |
-| `freelancer_payment` | `Uang Freelence`            | `float64`        | Ya       | Nominal hak pembayaran untuk petugas/freelancer per baris penugasan.                                          |
-| `car_cost`           | `Biaya Mobil`               | `float64`        | Ya       | Biaya/komponen operasional mobil per baris penugasan (khusus layanan angkutan).                               |
-| `service_type`       | `Keterangan` / `Jenis Jasa` | `string`         | Tidak    | Kategori layanan standar: `Jasa Antar`, `Jasa Bersih-Bersih`, `Jasa Angkutan`, `Jasa Lainnya`, atau `Cancel`. |
-| `detail`             | `Detail`                    | `string`         | Ya       | Catatan deskripsi rincian pesanan dari admin.                                                                 |
-| `pickup_area`        | `Daerah Pengambilan`        | `string`         | Ya       | Nama wilayah/kelurahan titik pengambilan barang atau lokasi awal layanan.                                     |
-| `stopover_area`      | `Daerah Singgahan`          | `string`         | Ya       | Nama wilayah titik singgah sebelum pengantaran akhir (jika ada).                                              |
-| `delivery_area`      | `Daerah Pengantaran`        | `string`         | Ya       | Nama wilayah/kelurahan tujuan akhir pengantaran.                                                              |
-| `period_key`         | _(Kolom Turunan)_           | `string`         | Tidak    | Kunci periode kronologis berformat `YYYY-MM` (contoh: `2026-10`, `2026-11`).                                  |
-| `source_file`        | _(Kolom Turunan)_           | `string`         | Tidak    | Label bulan tampilan untuk UI dan filter (contoh: `Oktober 2026`, `November 2026`).                           |
-| `is_cancel`          | _(Kolom Turunan)_           | `bool`           | Tidak    | `True` jika `service_type == "Cancel"`, selain itu `False`.                                                   |
-| `is_missing_date`    | _(Kolom Turunan)_           | `bool`           | Tidak    | `True` jika `order_date` kosong (`NaT`), transaksi tetap dipertahankan dalam perhitungan.                     |
-| `unique_order_key`   | _(Kolom Turunan)_           | `string`         | Ya       | Kunci unik order lintas bulan dengan format `{period_key}_{order_id}` untuk mencegah bentrok ID antarbulan.   |
+| Kode      | Pertanyaan Bisnis                                                                                        | Metode Analisis / Metrik Terkait                                                                                                                           | Komponen Visualisasi / Output                                                    |
+| :-------- | :------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------- |
+| **PB-01** | Berapa total pesanan yang berhasil diselesaikan dan berapa tingkat pembatalan order?                     | Menghitung `unique_order_key` pada baris non-cancel (`Completed Orders`) serta rasio pembatalan (`Cancel Rate %`).                                         | Kartu KPI `Completed Orders` dan `Cancel Orders (Cancel Rate)`                   |
+| **PB-02** | Berapa banyak petugas aktif yang terlibat dan bagaimana rata-rata beban penugasan per order?             | Menghitung jumlah `staff_name` unik pada order selesai, total baris penugasan, dan rasio penugasan per order.                                              | Kartu KPI `Active Staff / Penugasan`                                             |
+| **PB-03** | Berapa jumlah pelanggan unik yang menggunakan layanan DisuruhSuruh?                                      | Menghitung `customer_id` unik yang valid pada transaksi selesai (`Unique Customers`).                                                                      | Kartu KPI `Unique Customers`                                                     |
+| **PB-04** | Bagaimana rincian arus nominal keuangan operasional (Cash, Potongan Admin, Uang Freelance, Biaya Mobil)? | Menjumlahkan masing-masing kolom keuangan secara terpisah pada transaksi selesai (non-cancel).                                                             | 4 Kartu KPI Keuangan terpisah (tanpa penggabungan laba bersih)                   |
+| **PB-05** | Bagaimana tren volume order harian dan perbandingan performa antarbulan (Oktober vs November)?           | Agregasi jumlah order selesai dan nominal `cash` per tanggal (`daily_trend`) dan per bulan (`monthly_comparison`).                                         | Grafik Garis Tren Harian, Grafik Batang Perbandingan Bulanan, & Insight MoM      |
+| **PB-06** | Jenis layanan apa yang paling diminati dan paling besar kontribusi nilainya?                             | Distribusi jumlah order, penugasan, dan nominal keuangan berdasarkan `service_type` (`Jasa Antar`, `Jasa Bersih-Bersih`, `Jasa Angkutan`, `Jasa Lainnya`). | Grafik Batang Distribusi Jenis Layanan                                           |
+| **PB-07** | Siapa petugas dengan volume penugasan dan penyelesaian order tertinggi?                                  | Pemeringkatan 10 petugas teratas berdasarkan total penugasan dan order selesai (`top_staff`).                                                              | Grafik Batang Top 10 Petugas Teraktif                                            |
+| **PB-08** | Wilayah/kelurahan mana saja yang paling sering menjadi titik pengambilan dan pengantaran?                | Agregasi frekuensi kemunculan wilayah pada kolom `pickup_area` dan `delivery_area` (`top_areas`).                                                          | Tabel Top 10 Daerah Pengambilan & Top 10 Daerah Pengantaran                      |
+| **PB-09** | Bagaimana performa bisnis jika dilihat pada periode, layanan, petugas, atau wilayah tertentu saja?       | Penyaringan multi-parameter secara dinamis yang menghitung ulang seluruh KPI, grafik, dan insight pada subset data.                                        | Halaman **Interactive Analisis** (Filter Panel + Grafik Reaktif + Tabel Rincian) |
 
 ---
 
-## 3. Aturan Standardisasi & Pembersihan Data
+## 2. Rumus & Definisi Baku KPI
 
-1. **Mapping Nama Petugas (`staff_name`):**
-   - `-Nicky` → `Nicky`
-   - `Nabill` → `Nabil` _(dipisahkan dari `Nabil Makarim`)_
-   - `Ridho A` → `Ridho Aditia`
-   - `samrida` → `Samrida`
-   - `yusril` → `Yusril`
-   - `Trtiono` → `Triono`
-2. **Mapping Kategori Layanan (`service_type`):**
-   - `Jasa Perbaikan` → `Jasa Lainnya`
-   - Seluruh kategori dinormalisasi ke format _Title Case_ (`Jasa Bersih-Bersih` tetap dipertahankan).
-3. **Pembersihan Artefak & Nilai Kosong:**
-   - Kolom kosong bawaan spreadsheet (`Unnamed: 13`–`Unnamed: 25` pada Oktober) dan kolom bantu manual (`Hitung Order`, `Hitung Cust` pada November) dibuang.
-   - 5 baris kosong non-transaksi di bagian akhir file November dihapus.
-   - Tanda `-` dan string kosong diubah menjadi `NaN`, sedangkan angka `0` dipertahankan sebagai nilai numerik `0.0`.
+### A. KPI Operasional
+
+1. **Completed Orders:** Jumlah nilai unik `unique_order_key` dengan kondisi `is_cancel == False` dan `order_id` tidak kosong.
+2. **Cancel Orders:** Jumlah nilai unik `unique_order_key` dengan kondisi `is_cancel == True` dan `order_id` tidak kosong.
+3. **Cancel Rate (%):**
+   $$\text{Cancel Rate} = \left( \frac{\text{Cancel Orders}}{\text{Completed Orders} + \text{Cancel Orders}} \right) \times 100$$
+4. **Total Staff Assignments:** Total baris transaksi selesai (`is_cancel == False`).
+5. **Active Staff:** Jumlah nilai unik `staff_name` yang valid pada baris transaksi selesai (`is_cancel == False`).
+6. **Unique Customers:** Jumlah nilai unik `customer_id` yang valid pada baris transaksi selesai (`is_cancel == False`).
+
+### B. KPI Keuangan (Hanya Transaksi Selesai / `is_cancel == False`)
+
+1. **Total Cash:** $\sum \text{cash}$
+2. **Total Potongan Admin:** $\sum \text{admin\_fee}$
+3. **Total Uang Freelance:** $\sum \text{freelancer\_payment}$
+4. **Total Biaya Mobil:** $\sum \text{car\_cost}$
+
+_(Catatan: Keempat komponen keuangan di atas wajib ditampilkan secara terpisah dan tidak dikurangkan menjadi asumsi laba bersih karena belum ada definisi struktur biaya operasional tetap dari pihak UMKM)._
